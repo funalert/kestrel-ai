@@ -1,0 +1,200 @@
+openapi: 3.1.0
+info:
+  title: Kestrel AI API
+  version: 0.1.0
+  description: API served by the kestrel binary. All /api routes except status, setup and login need a device token.
+servers:
+  - url: http://127.0.0.1:8787
+security:
+  - deviceToken: []
+paths:
+  /api/status:
+    get:
+      operationId: getStatus
+      security: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [setup_required, passkeys], properties: { setup_required: { type: boolean }, passkeys: { type: boolean } } } } } }
+  /api/setup:
+    post:
+      operationId: setup
+      security: []
+      description: Creates the admin account. Works once; later calls return 409.
+      requestBody: { $ref: "#/components/requestBodies/Credentials" }
+      responses:
+        "200": { $ref: "#/components/responses/Token" }
+        "400": { description: Password shorter than 12 characters }
+        "409": { description: Setup already completed }
+  /api/login:
+    post:
+      operationId: login
+      security: []
+      description: Issues a token for a new device. Repeated failures lock logins out (429).
+      requestBody: { $ref: "#/components/requestBodies/Credentials" }
+      responses:
+        "200": { $ref: "#/components/responses/Token" }
+        "401": { description: Wrong password }
+        "429": { description: Locked out, try again later }
+  /api/reauth:
+    post:
+      operationId: reauth
+      description: Confirms the password for the next 5 minutes. Needed for revoking devices and changing passkeys.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [password], properties: { password: { type: string } } } } } }
+      responses:
+        "204": { description: Confirmed }
+        "401": { description: Wrong password }
+        "429": { description: Locked out }
+  /api/passkeys:
+    get:
+      operationId: listPasskeys
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { type: object, required: [id, name, created_at], properties: { id: { type: string }, name: { type: string }, created_at: { type: integer } } } } } } }
+  /api/passkeys/register/start:
+    post:
+      operationId: startPasskeyRegistration
+      description: Returns WebAuthn creation options. Needs recent re-auth once a passkey already exists. Origin must be localhost or the tunnel domain.
+      responses:
+        "200": { description: "{ challenge_id, options }" }
+        "403": { description: reauth_required }
+  /api/passkeys/register/finish:
+    post:
+      operationId: finishPasskeyRegistration
+      responses:
+        "204": { description: Registered }
+  /api/passkeys/{id}:
+    delete:
+      operationId: deletePasskey
+      description: Needs recent re-auth. The last passkey cannot be removed while a tunnel is configured.
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "204": { description: Removed }
+        "403": { description: reauth_required }
+        "409": { description: Last passkey while the tunnel is on }
+  /api/passkey/login/start:
+    post:
+      operationId: startPasskeyLogin
+      security: []
+      responses:
+        "200": { description: "{ challenge_id, options }" }
+        "409": { description: No passkeys registered }
+  /api/passkey/login/finish:
+    post:
+      operationId: finishPasskeyLogin
+      security: []
+      description: Returns a device token. With a valid bearer token it renews that device's re-auth window and returns { reauthed true }.
+      responses:
+        "200": { description: Token or reauth confirmation }
+        "401": { description: Passkey not accepted }
+  /api/lan:
+    get:
+      operationId: getLan
+      description: Whether the server also listens on the local network, and the addresses a phone on the same network can use.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Lan" } } } }
+    put:
+      operationId: setLan
+      description: Turn local network access on or off. Takes effect immediately. Turning it on needs recent re-auth.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [enabled], properties: { enabled: { type: boolean } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Lan" } } } }
+        "403": { description: reauth_required }
+  /api/devices:
+    get:
+      operationId: listDevices
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Device" } } } } }
+  /api/devices/{id}:
+    delete:
+      operationId: revokeDevice
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "204": { description: Revoked }
+        "404": { description: No such device }
+  /api/models:
+    get:
+      operationId: listModels
+      description: Models the admin enabled for the dropdown.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Model" } } } } }
+  /api/admin/models:
+    get:
+      operationId: listAdminModels
+      description: Every installed Ollama model with its visibility settings.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/AdminModel" } } } } }
+  /api/admin/models/{name}:
+    put:
+      operationId: updateModel
+      description: Show or hide a model, rename it, or make it the default. Deleting and pulling models is host-only.
+      parameters: [{ name: name, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                visible: { type: boolean }
+                display_name: { type: [string, "null"] }
+                is_default: { type: boolean }
+      responses:
+        "204": { description: Updated }
+        "404": { description: Model is not installed }
+  /api/conversations:
+    get:
+      operationId: listConversations
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Conversation" } } } } }
+    post:
+      operationId: createConversation
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Conversation" } } } }
+  /api/conversations/{id}:
+    delete:
+      operationId: deleteConversation
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "204": { description: Deleted }
+        "404": { description: No such conversation }
+  /api/conversations/{id}/messages:
+    get:
+      operationId: listMessages
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Message" } } } } }
+        "404": { description: No such conversation }
+  /api/conversations/{id}/chat:
+    post:
+      operationId: chat
+      description: Sends a message and streams the reply as server-sent events. Events are `token` (text piece), `error`, and `done`.
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [content, model], properties: { content: { type: string }, model: { type: string } } }
+      responses:
+        "200": { description: Event stream, content: { text/event-stream: { schema: { type: string } } } }
+        "403": { description: Model is not enabled }
+        "404": { description: No such conversation }
+components:
+  securitySchemes:
+    deviceToken: { type: http, scheme: bearer }
+  requestBodies:
+    Credentials:
+      required: true
+      content:
+        application/json:
+          schema: { type: object, required: [password], properties: { password: { type: string }, device_name: { type: string } } }
+  responses:
+    Token:
+      description: A new device token
+      content:
+        application/json:
+          schema: { type: object, required: [token, device_id], properties: { token: { type: string }, device_id: { type: string } } }
+  schemas:
+    Lan: { type: object, required: [enabled, urls], properties: { enabled: { type: boolean }, urls: { type: array, items: { type: string } } } }
+    Device: { type: object, required: [id, name, created_at, last_seen, current], properties: { id: { type: string }, name: { type: string }, created_at: { type: integer }, last_seen: { type: integer }, current: { type: boolean } } }
+    Model: { type: object, required: [name, display_name, is_default], properties: { name: { type: string }, display_name: { type: string }, is_default: { type: boolean } } }
+    AdminModel: { type: object, required: [name, visible, is_default, installed], properties: { name: { type: string }, visible: { type: boolean }, display_name: { type: [string, "null"] }, is_default: { type: boolean }, installed: { type: boolean } } }
+    Conversation: { type: object, required: [id, title, updated_at], properties: { id: { type: string }, title: { type: string }, updated_at: { type: integer } } }
+    Message: { type: object, required: [id, role, content, created_at], properties: { id: { type: string }, role: { type: string, enum: [user, assistant] }, content: { type: string }, model: { type: [string, "null"] }, created_at: { type: integer } } }

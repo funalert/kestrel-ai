@@ -1,0 +1,11 @@
+target/
+node_modules/
+dist/
+.env
+*.pem
+*.key
+.DS_Store
+xcuserdata/
+DerivedData/
+*.sqlite
+*.db
